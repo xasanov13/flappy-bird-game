@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Uchuvchi Qush</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #1a1a2e;
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    touch-action: manipulation;
+  }
+  #gameCanvas {
+    display: block;
+    margin: 0 auto;
+    background: linear-gradient(#4ec0e8 0%, #8fd9f0 60%, #bfe8c9 100%);
+  }
+  #wrap {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 100%;
+    height: 100%;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+(function() {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function resize() {
+    const maxW = 400, maxH = 650;
+    const w = Math.min(window.innerWidth, maxW);
+    const h = Math.min(window.innerHeight, maxH);
+    canvas.width = w;
+    canvas.height = h;
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  const GRAVITY = 0.45;
+  const FLAP_POWER = -7.5;
+  const PIPE_GAP = 155;
+  const PIPE_WIDTH = 62;
+  const PIPE_SPEED = 2.6;
+  const PIPE_INTERVAL = 95;
+
+  const PALETTES = [
+    { sky: ['#4ec0e8', '#8fd9f0', '#bfe8c9'], pipe: '#4caf50', pipeDark: '#2e7d32', ground: '#c2a76b' },
+    { sky: ['#ff9a56', '#ffc371', '#ffe0a3'], pipe: '#ff7043', pipeDark: '#bf360c', ground: '#8d6e63' },
+    { sky: ['#6a5acd', '#9370db', '#c3b1e1'], pipe: '#7e57c2', pipeDark: '#4527a0', ground: '#5d4a6f' },
+    { sky: ['#1e3c72', '#2a5298', '#7db9e8'], pipe: '#42a5f5', pipeDark: '#1565c0', ground: '#37474f' },
+    { sky: ['#232526', '#414345', '#8e9eab'], pipe: '#78909c', pipeDark: '#37474f', ground: '#212121' },
+    { sky: ['#ff416c', '#ff4b2b', '#ffb199'], pipe: '#e53935', pipeDark: '#b71c1c', ground: '#4e342e' },
+  ];
+  function currentPalette() {
+    const idx = Math.floor(score / 10) % PALETTES.length;
+    return PALETTES[idx];
+  }
+
+  let bird, pipes, frame, score, best, state;
+
+  function loadBest() {
+    try {
+      const v = window.localStorage ? localStorage.getItem('flappy_best') : null;
+      return v ? parseInt(v, 10) : 0;
+    } catch (e) { return 0; }
+  }
+  function saveBest(v) {
+    try { if (window.localStorage) localStorage.setItem('flappy_best', v); } catch (e) {}
+  }
+
+  function resetGame() {
+    bird = { x: canvas.width * 0.3, y: canvas.height / 2, r: 14, vy: 0, rotation: 0 };
+    pipes = [];
+    frame = 0;
+    score = 0;
+    state = 'ready';
+  }
+
+  best = loadBest();
+  resetGame();
+
+  const params = new URLSearchParams(window.location.search);
+  const USER_ID = params.get('user_id');
+  const USERNAME = params.get('username') || 'Noma\'lum';
+
+  const SCORE_API_URL = "SIZNING_SERVER_MANZILINGIZ_BU_YERGA";
+
+  function submitScore(finalScore) {
+    if (!USER_ID || !SCORE_API_URL || SCORE_API_URL.indexOf('SIZNING_') === 0) return;
+    fetch(SCORE_API_URL.replace(/\/$/, '') + '/submit_score', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: USER_ID,
+        username: USERNAME,
+        score: finalScore,
+      }),
+    }).catch(() => {});
+  }
+
+  function addPipe() {
+    const margin = 60;
+    const topH = margin + Math.random() * (canvas.height - PIPE_GAP - margin * 2);
+    pipes.push({ x: canvas.width, top: topH, passed: false });
+  }
+
+  function flap() {
+    if (state === 'ready') {
+      state = 'playing';
+    }
+    if (state === 'playing') {
+      bird.vy = FLAP_POWER;
+    }
+    if (state === 'dead') {
+      resetGame();
+    }
+  }
+
+  canvas.addEventListener('mousedown', flap);
+  canvas.addEventListener('touchstart', function(e){ e.preventDefault(); flap(); }, {passive:false});
+  window.addEventListener('keydown', function(e){
+    if (e.code === 'Space') { e.preventDefault(); flap(); }
+  });
+
+  function update() {
+    if (state === 'playing') {
+      frame++;
+      bird.vy += GRAVITY;
+      bird.y += bird.vy;
+      bird.rotation = Math.max(-0.5, Math.min(1.2, bird.vy / 10));
+
+      if (frame % PIPE_INTERVAL === 0) addPipe();
+
+      for (let i = pipes.length - 1; i >= 0; i--) {
+        const p = pipes[i];
+        p.x -= PIPE_SPEED;
+
+        if (!p.passed && p.x + PIPE_WIDTH < bird.x) {
+          p.passed = true;
+          score++;
+        }
+
+        if (p.x < -PIPE_WIDTH) pipes.splice(i, 1);
+
+        if (
+          bird.x + bird.r > p.x && bird.x - bird.r < p.x + PIPE_WIDTH &&
+          (bird.y - bird.r < p.top || bird.y + bird.r > p.top + PIPE_GAP)
+        ) {
+          die();
+        }
+      }
+
+      if (bird.y + bird.r > canvas.height || bird.y - bird.r < 0) {
+        die();
+      }
+    }
+  }
+
+  function die() {
+    if (state !== 'playing') return;
+    state = 'dead';
+    submitScore(score);
+    if (score > best) {
+      best = score;
+      saveBest(best);
+      reportScoreToTelegram(score);
+    }
+  }
+
+  function reportScoreToTelegram(finalScore) {
+    try {
+      if (window.TelegramGameProxy) {
+        window.TelegramGameProxy.postEvent('share_score', finalScore);
+      }
+    } catch (e) {}
+  }
+
+  function drawBackground() {
+    const pal = currentPalette();
+    const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    grad.addColorStop(0, pal.sky[0]);
+    grad.addColorStop(0.6, pal.sky[1]);
+    grad.addColorStop(1, pal.sky[2]);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    const t = frame * 0.2;
+    for (let i = 0; i < 3; i++) {
+      const cx = ((i * 180 + t) % (canvas.width + 100)) - 50;
+      const cy = 60 + i * 50;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 30, 16, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 20, cy + 6, 22, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawGround() {
+    const pal = currentPalette();
+    const groundH = 24;
+    ctx.fillStyle = pal.ground;
+    ctx.fillRect(0, canvas.height - groundH, canvas.width, groundH);
+    ctx.fillStyle = pal.pipe;
+    ctx.fillRect(0, canvas.height - groundH, canvas.width, 6);
+  }
+
+  function drawPipes() {
+    const pal = currentPalette();
+    pipes.forEach(p => {
+      ctx.fillStyle = pal.pipe;
+      ctx.strokeStyle = pal.pipeDark;
+      ctx.lineWidth = 3;
+      ctx.fillRect(p.x, 0, PIPE_WIDTH, p.top);
+      ctx.strokeRect(p.x, 0, PIPE_WIDTH, p.top);
+      ctx.fillRect(p.x - 4, p.top - 18, PIPE_WIDTH + 8, 18);
+      ctx.strokeRect(p.x - 4, p.top - 18, PIPE_WIDTH + 8, 18);
+      const bottomY = p.top + PIPE_GAP;
+      ctx.fillRect(p.x, bottomY, PIPE_WIDTH, canvas.height - bottomY);
+      ctx.strokeRect(p.x, bottomY, PIPE_WIDTH, canvas.height - bottomY);
+      ctx.fillRect(p.x - 4, bottomY, PIPE_WIDTH + 8, 18);
+      ctx.strokeRect(p.x - 4, bottomY, PIPE_WIDTH + 8, 18);
+    });
+  }
+
+  function drawBird() {
+    ctx.save();
+    ctx.translate(bird.x, bird.y);
+    ctx.rotate(bird.rotation);
+    ctx.fillStyle = '#ffd54f';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, bird.r, bird.r * 0.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f9a825';
+    ctx.beginPath();
+    ctx.ellipse(-3, 3, 8, 5, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#3e2723';
+    ctx.beginPath();
+    ctx.arc(6, -4, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ff7043';
+    ctx.beginPath();
+    ctx.moveTo(bird.r - 2, -1);
+    ctx.lineTo(bird.r + 8, 1);
+    ctx.lineTo(bird.r - 2, 4);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawScore() {
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 3;
+    ctx.font = 'bold 36px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.strokeText(score, canvas.width / 2, 60);
+    ctx.fillText(score, canvas.width / 2, 60);
+  }
+
+  function drawOverlay() {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+
+    if (state === 'ready') {
+      ctx.font = 'bold 26px Segoe UI, sans-serif';
+      ctx.fillText('Uchuvchi Qush', canvas.width / 2, canvas.height / 2 - 40);
+      ctx.font = '16px Segoe UI, sans-serif';
+      ctx.fillText('Sakrash uchun ekranga bosing', canvas.width / 2, canvas.height / 2);
+      ctx.fillText(`Eng yaxshi natija: ${best}`, canvas.width / 2, canvas.height / 2 + 30);
+    } else if (state === 'dead') {
+      ctx.font = 'bold 30px Segoe UI, sans-serif';
+      ctx.fillText('O\'yin tugadi', canvas.width / 2, canvas.height / 2 - 40);
+      ctx.font = '20px Segoe UI, sans-serif';
+      ctx.fillText(`Natija: ${score}`, canvas.width / 2, canvas.height / 2);
+      ctx.fillText(`Eng yaxshi: ${best}`, canvas.width / 2, canvas.height / 2 + 28);
+      ctx.font = '15px Segoe UI, sans-serif';
+      ctx.fillText('Qayta boshlash uchun bosing', canvas.width / 2, canvas.height / 2 + 60);
+    }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawBackground();
+    drawPipes();
+    drawGround();
+    drawBird();
+    drawScore();
+    if (state !== 'playing') drawOverlay();
+  }
+
+  function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>
