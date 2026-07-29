@@ -59,26 +59,12 @@
     text-align: center;
     cursor: pointer;
   }
-  #closeToast {
-    position: absolute;
-    top: 52px;
-    left: 10px;
-    z-index: 10;
-    background: rgba(0,0,0,0.7);
-    color: #fff;
-    font-size: 12px;
-    padding: 6px 10px;
-    border-radius: 8px;
-    display: none;
-    max-width: 220px;
-  }
 </style>
 </head>
 <body>
 <div id="wrap">
   <button id="closeBtn" title="Close">✕</button>
   <button id="soundBtn" title="Toggle sound">🔊</button>
-  <div id="closeToast">You can close this tab to go back to Telegram.</div>
   <canvas id="gameCanvas"></canvas>
 </div>
 
@@ -89,7 +75,6 @@
 
   const closeBtn = document.getElementById('closeBtn');
   const soundBtn = document.getElementById('soundBtn');
-  const closeToast = document.getElementById('closeToast');
 
   closeBtn.addEventListener('click', function () {
     try {
