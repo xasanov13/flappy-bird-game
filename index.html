@@ -59,12 +59,87 @@
     text-align: center;
     cursor: pointer;
   }
+  #rankBtn {
+    position: absolute;
+    top: 10px;
+    right: 54px;
+    z-index: 10;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(0,0,0,0.45);
+    color: #fff;
+    font-size: 16px;
+    line-height: 34px;
+    text-align: center;
+    cursor: pointer;
+  }
+  #rankOverlay {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: rgba(0,0,0,0.72);
+    color: #fff;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    padding: 50px 20px 20px;
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    overflow-y: auto;
+  }
+  #rankOverlay h2 {
+    margin-bottom: 14px;
+    font-size: 22px;
+  }
+  #rankList {
+    width: 100%;
+    max-width: 320px;
+  }
+  #rankList .row {
+    display: flex;
+    justify-content: space-between;
+    padding: 7px 10px;
+    border-radius: 8px;
+    margin-bottom: 4px;
+    background: rgba(255,255,255,0.06);
+    font-size: 14px;
+  }
+  #rankList .row.me {
+    background: rgba(255,213,79,0.25);
+    font-weight: bold;
+  }
+  #rankMyRow {
+    margin-top: 14px;
+    padding: 8px 12px;
+    background: rgba(255,213,79,0.2);
+    border-radius: 8px;
+    font-size: 14px;
+    text-align: center;
+  }
+  #rankCloseBtn {
+    margin-top: 18px;
+    padding: 8px 20px;
+    border-radius: 20px;
+    border: none;
+    background: #fff;
+    color: #222;
+    font-weight: bold;
+    cursor: pointer;
+  }
 </style>
 </head>
 <body>
 <div id="wrap">
   <button id="closeBtn" title="Close">✕</button>
+  <button id="rankBtn" title="Leaderboard">🏆</button>
   <button id="soundBtn" title="Toggle sound">🔊</button>
+  <div id="rankOverlay">
+    <h2>🏆 Leaderboard</h2>
+    <div id="rankList">Loading...</div>
+    <div id="rankMyRow"></div>
+    <button id="rankCloseBtn">Close</button>
+  </div>
   <canvas id="gameCanvas"></canvas>
 </div>
 
@@ -73,23 +148,16 @@
   const canvas = document.getElementById('gameCanvas');
   const ctx = canvas.getContext('2d');
 
+  // ===== Close / sound buttons =====
   const closeBtn = document.getElementById('closeBtn');
   const soundBtn = document.getElementById('soundBtn');
 
   closeBtn.addEventListener('click', function () {
-    try {
-      if (window.TelegramGameProxy && typeof window.TelegramGameProxy.close === 'function') {
-        window.TelegramGameProxy.close();
-        return;
-      }
-    } catch (e) {}
-    try {
-      window.close();
-    } catch (e) {}
-    setTimeout(function () {
-      closeToast.style.display = 'block';
-      setTimeout(function () { closeToast.style.display = 'none'; }, 3000);
-    }, 150);
+    // Browsers block window.close() on tabs that weren't opened by a
+    // script (which is the case for game links from Telegram), so instead
+    // we navigate back to the bot chat - this always works, on both
+    // mobile (opens the Telegram app) and desktop (goes to web.telegram.org).
+    window.location.href = 'https://t.me/gamesclubxbot';
   });
 
   let soundOn = true;
@@ -98,6 +166,7 @@
     soundBtn.textContent = soundOn ? '🔊' : '🔇';
   });
 
+  // ===== Sound effects (synthesized, no external audio files needed) =====
   let audioCtx = null;
   function ensureAudio() {
     if (!audioCtx) {
@@ -132,6 +201,7 @@
   }
   function playHit() { tone(220, 60, 0.35, 'sawtooth', 0.18); }
 
+  // O'lchamlarni moslashtirish
   function resize() {
     const maxW = 400, maxH = 650;
     const w = Math.min(window.innerWidth, maxW);
@@ -142,13 +212,15 @@
   resize();
   window.addEventListener('resize', resize);
 
+  // ===== Game settings =====
   const GRAVITY = 0.45;
   const FLAP_POWER = -7.5;
   const PIPE_GAP = 155;
   const PIPE_WIDTH = 62;
   const PIPE_SPEED = 2.6;
-  const PIPE_INTERVAL = 95;
+  const PIPE_INTERVAL = 95; // frame
 
+  // Color palette that cycles every 10 points
   const PALETTES = [
     { sky: ['#4ec0e8', '#8fd9f0', '#bfe8c9'], pipe: '#4caf50', pipeDark: '#2e7d32', ground: '#c2a76b' },
     { sky: ['#ff9a56', '#ffc371', '#ffe0a3'], pipe: '#ff7043', pipeDark: '#bf360c', ground: '#8d6e63' },
@@ -179,17 +251,21 @@
     pipes = [];
     frame = 0;
     score = 0;
-    state = 'ready';
+    state = 'ready'; // ready -> playing -> dead
   }
 
   best = loadBest();
   resetGame();
 
+  // ===== Leaderboard - user info passed via URL =====
+  // The bot appends these when opening the game:
+  // ?user_id=...&username=...
   const params = new URLSearchParams(window.location.search);
   const USER_ID = params.get('user_id');
   const USERNAME = params.get('username') || 'Unknown';
 
-  const SCORE_API_URL = "SIZNING_SERVER_MANZILINGIZ_BU_YERGA";
+  // Leaderboard server address (backend). Fill in your server URL.
+  const SCORE_API_URL = "SIZNING_SERVER_MANZILINGIZ_BU_YERGA"; // e.g. https://your-bot.onrender.com
 
   function submitScore(finalScore) {
     if (!USER_ID || !SCORE_API_URL || SCORE_API_URL.indexOf('SIZNING_') === 0) return;
@@ -202,6 +278,70 @@
         score: finalScore,
       }),
     }).catch(() => {});
+  }
+
+  // ===== Leaderboard overlay =====
+  const rankBtn = document.getElementById('rankBtn');
+  const rankOverlay = document.getElementById('rankOverlay');
+  const rankList = document.getElementById('rankList');
+  const rankMyRow = document.getElementById('rankMyRow');
+  const rankCloseBtn = document.getElementById('rankCloseBtn');
+
+  rankBtn.addEventListener('click', async function () {
+    rankOverlay.style.display = 'flex';
+    rankList.textContent = 'Loading...';
+    rankMyRow.textContent = '';
+
+    if (!SCORE_API_URL || SCORE_API_URL.indexOf('SIZNING_') === 0) {
+      rankList.textContent = 'Leaderboard is not configured yet.';
+      return;
+    }
+
+    const base = SCORE_API_URL.replace(/\/$/, '');
+    try {
+      const res = await fetch(base + '/top?limit=15');
+      const data = await res.json();
+      const top = data.top || [];
+
+      if (top.length === 0) {
+        rankList.textContent = 'No scores yet. Be the first!';
+      } else {
+        rankList.innerHTML = '';
+        top.forEach((entry, i) => {
+          const row = document.createElement('div');
+          row.className = 'row' + (USERNAME && entry.username === USERNAME ? ' me' : '');
+          const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i + 1) + '.';
+          row.innerHTML = `<span>${medal} ${escapeHtml(entry.username)}</span><span>${entry.score}</span>`;
+          rankList.appendChild(row);
+        });
+      }
+    } catch (e) {
+      rankList.textContent = 'Could not load leaderboard.';
+    }
+
+    if (USER_ID) {
+      try {
+        const res2 = await fetch(base + '/rank?user_id=' + encodeURIComponent(USER_ID));
+        const data2 = await res2.json();
+        if (data2.found) {
+          rankMyRow.textContent = data2.rank > 15
+            ? `Your score: ${data2.score} (rank #${data2.rank})`
+            : `You're in the top 15! Score: ${data2.score}`;
+        } else {
+          rankMyRow.textContent = 'Play a game to appear on the leaderboard!';
+        }
+      } catch (e) {}
+    }
+  });
+
+  rankCloseBtn.addEventListener('click', function () {
+    rankOverlay.style.display = 'none';
+  });
+
+  function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
   }
 
   function addPipe() {
@@ -224,6 +364,7 @@
     }
   }
 
+  // Click / touch / space bar
   canvas.addEventListener('mousedown', flap);
   canvas.addEventListener('touchstart', function(e){ e.preventDefault(); flap(); }, {passive:false});
   window.addEventListener('keydown', function(e){
@@ -251,6 +392,7 @@
 
         if (p.x < -PIPE_WIDTH) pipes.splice(i, 1);
 
+        // Collision check
         if (
           bird.x + bird.r > p.x && bird.x - bird.r < p.x + PIPE_WIDTH &&
           (bird.y - bird.r < p.top || bird.y + bird.r > p.top + PIPE_GAP)
@@ -269,7 +411,7 @@
     if (state !== 'playing') return;
     state = 'dead';
     playHit();
-    submitScore(score);
+    submitScore(score); // sent every time; server keeps the best one
     if (score > best) {
       best = score;
       saveBest(best);
@@ -285,6 +427,7 @@
     } catch (e) {}
   }
 
+  // ===== Drawing =====
   function drawBackground() {
     const pal = currentPalette();
     const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
@@ -294,6 +437,7 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+    // Clouds
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
     const t = frame * 0.2;
     for (let i = 0; i < 3; i++) {
@@ -321,10 +465,12 @@
       ctx.fillStyle = pal.pipe;
       ctx.strokeStyle = pal.pipeDark;
       ctx.lineWidth = 3;
+      // Top pipe
       ctx.fillRect(p.x, 0, PIPE_WIDTH, p.top);
       ctx.strokeRect(p.x, 0, PIPE_WIDTH, p.top);
       ctx.fillRect(p.x - 4, p.top - 18, PIPE_WIDTH + 8, 18);
       ctx.strokeRect(p.x - 4, p.top - 18, PIPE_WIDTH + 8, 18);
+      // Bottom pipe
       const bottomY = p.top + PIPE_GAP;
       ctx.fillRect(p.x, bottomY, PIPE_WIDTH, canvas.height - bottomY);
       ctx.strokeRect(p.x, bottomY, PIPE_WIDTH, canvas.height - bottomY);
@@ -340,6 +486,7 @@
 
     const r = bird.r * 1.35;
 
+    // Shadow
     ctx.save();
     ctx.translate(2, r * 0.85);
     ctx.scale(r * 0.85, r * 0.3);
@@ -349,6 +496,7 @@
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fill();
 
+    // Tail
     ctx.beginPath();
     ctx.moveTo(-r * 0.65, -r * 0.28);
     ctx.bezierCurveTo(-r * 1.3, -r * 0.3, -r * 1.75, -r * 0.12, -r * 1.85, r * 0.02);
@@ -366,6 +514,7 @@
     ctx.lineTo(-r * 1.8, -r * 0.04);
     ctx.stroke();
 
+    // Body - elongated oval (not round)
     ctx.save();
     ctx.translate(-r * 0.15, 0);
     ctx.scale(r * 1.05, r * 0.72);
@@ -379,6 +528,7 @@
     ctx.fillStyle = bodyGrad;
     ctx.fill();
 
+    // Head - separate oval (less round), slightly rotated
     ctx.save();
     ctx.translate(r * 0.62, -r * 0.1);
     ctx.rotate(-0.08);
@@ -393,6 +543,7 @@
     ctx.fillStyle = headGrad;
     ctx.fill();
 
+    // Belly
     ctx.save();
     ctx.translate(-r * 0.05, r * 0.42);
     ctx.scale(r * 0.78, r * 0.32);
@@ -405,6 +556,7 @@
     ctx.fillStyle = bellyGrad;
     ctx.fill();
 
+    // Wing - classic swept-back shape, flaps with vertical motion
     const flapAngle = Math.max(-0.5, Math.min(0.5, -bird.vy / 10));
     ctx.save();
     ctx.translate(-r * 0.25, -r * 0.02);
@@ -432,6 +584,7 @@
     }
     ctx.restore();
 
+    // Face patch (white)
     ctx.save();
     ctx.translate(r * 0.72, -r * 0.15);
     ctx.scale(r * 0.42, r * 0.42);
@@ -447,6 +600,7 @@
     ctx.lineWidth = 1.3;
     ctx.stroke();
 
+    // Eye (small)
     ctx.fillStyle = '#3e2723';
     ctx.beginPath();
     ctx.arc(r * 0.85, -r * 0.22, r * 0.08, 0, Math.PI * 2);
@@ -456,6 +610,7 @@
     ctx.arc(r * 0.875, -r * 0.25, r * 0.028, 0, Math.PI * 2);
     ctx.fill();
 
+    // Beak - closed, tapering to a point
     ctx.beginPath();
     ctx.moveTo(r * 0.9, -r * 0.16);
     ctx.bezierCurveTo(r * 1.3, -r * 0.15, r * 1.65, -r * 0.09, r * 1.88, r * 0.0);
@@ -466,17 +621,20 @@
     beakGrad.addColorStop(1, '#f57f17');
     ctx.fillStyle = beakGrad;
     ctx.fill();
+    // Mandible split line
     ctx.strokeStyle = 'rgba(120,40,10,0.5)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(r * 0.9, r * 0.0);
     ctx.bezierCurveTo(r * 1.3, r * 0.005, r * 1.65, r * 0.03, r * 1.85, r * 0.05);
     ctx.stroke();
+    // Nostril
     ctx.fillStyle = 'rgba(120,40,10,0.6)';
     ctx.beginPath();
     ctx.arc(r * 1.05, -r * 0.08, r * 0.02, 0, Math.PI * 2);
     ctx.fill();
 
+    // Glossy highlight
     ctx.save();
     ctx.translate(-r * 0.35, -r * 0.32);
     ctx.rotate(-0.2);
