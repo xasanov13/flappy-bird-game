@@ -263,20 +263,23 @@
   const params = new URLSearchParams(window.location.search);
   const USER_ID = params.get('user_id');
   const USERNAME = params.get('username') || 'Unknown';
+  const CHAT_ID = params.get('chat_id'); // present only when opened from a group chat
 
   // Leaderboard server address (backend). Fill in your server URL.
-  const SCORE_API_URL = "https://flappy-bird-bot-47o5.onrender.com"; // e.g. https://your-bot.onrender.com
+  const SCORE_API_URL = "SIZNING_SERVER_MANZILINGIZ_BU_YERGA"; // e.g. https://your-bot.onrender.com
 
   function submitScore(finalScore) {
     if (!USER_ID || !SCORE_API_URL || SCORE_API_URL.indexOf('SIZNING_') === 0) return;
+    const body = {
+      user_id: USER_ID,
+      username: USERNAME,
+      score: finalScore,
+    };
+    if (CHAT_ID) body.chat_id = CHAT_ID;
     fetch(SCORE_API_URL.replace(/\/$/, '') + '/submit_score', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        user_id: USER_ID,
-        username: USERNAME,
-        score: finalScore,
-      }),
+      body: JSON.stringify(body),
     }).catch(() => {});
   }
 
@@ -298,8 +301,19 @@
     }
 
     const base = SCORE_API_URL.replace(/\/$/, '');
+    const isGroup = !!CHAT_ID;
+    const topUrl = isGroup
+      ? base + '/group_top?limit=15&chat_id=' + encodeURIComponent(CHAT_ID)
+      : base + '/top?limit=15';
+    const rankUrl = isGroup
+      ? base + '/group_rank?chat_id=' + encodeURIComponent(CHAT_ID) + '&user_id=' + encodeURIComponent(USER_ID || '')
+      : base + '/rank?user_id=' + encodeURIComponent(USER_ID || '');
+
+    const heading = rankOverlay.querySelector('h2');
+    if (heading) heading.textContent = isGroup ? '🏆 Group Leaderboard' : '🏆 Leaderboard';
+
     try {
-      const res = await fetch(base + '/top?limit=15');
+      const res = await fetch(topUrl);
       const data = await res.json();
       const top = data.top || [];
 
@@ -321,7 +335,7 @@
 
     if (USER_ID) {
       try {
-        const res2 = await fetch(base + '/rank?user_id=' + encodeURIComponent(USER_ID));
+        const res2 = await fetch(rankUrl);
         const data2 = await res2.json();
         if (data2.found) {
           rankMyRow.textContent = data2.rank > 15
