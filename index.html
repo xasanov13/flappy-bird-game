@@ -135,6 +135,8 @@
   #rankBtn { right: 62px; }
   #rankList .row { font-size: 16px; padding: 10px 12px; }
   #rankCloseBtn { padding: 12px 32px; font-size: 16px; }
+  /* Leaderboard covers the whole game, including the round buttons */
+  #rankOverlay { z-index: 100; background: rgba(8,20,28,0.97); padding-top: calc(24px + env(safe-area-inset-top, 0px)); }
 </style>
 </head>
 <body>
@@ -285,19 +287,29 @@
   // Leaderboard server address (backend). Fill in your server URL.
   const SCORE_API_URL = "https://flappy-bird-bot-47o5.onrender.com"; // e.g. https://your-bot.onrender.com
 
-  function submitScore(finalScore) {
-    if (!USER_ID || !SCORE_API_URL || SCORE_API_URL.indexOf('SIZNING_') === 0) return;
-    const body = {
-      user_id: USER_ID,
-      username: USERNAME,
-      score: finalScore,
-    };
-    if (CHAT_ID) body.chat_id = CHAT_ID;
-    fetch(SCORE_API_URL.replace(/\/$/, '') + '/submit_score', {
+  let session = Promise.resolve(null);
+
+  function post(path, body) {
+    return fetch(SCORE_API_URL + path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    }).catch(() => {});
+    }).then(r => r.json());
+  }
+
+  // Called when a game starts: the server records the start time
+  function startSession() {
+    if (!USER_ID) return;
+    session = post('/start_session', {
+      user_id: USER_ID, username: USERNAME, chat_id: CHAT_ID || '',
+      ts: params.get('ts'), sig: params.get('sig'),
+    }).then(d => d.session || null).catch(() => null);
+  }
+
+  function submitScore(finalScore) {
+    session.then(id => {
+      if (id) post('/submit_score', { session: id, score: finalScore }).catch(() => {});
+    });
   }
 
   // ===== Leaderboard overlay =====
@@ -385,6 +397,7 @@
     ensureAudio();
     if (state === 'ready') {
       state = 'playing';
+      startSession();
     }
     if (state === 'playing') {
       bird.vy = FLAP_POWER;
