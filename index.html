@@ -287,7 +287,18 @@
   // Leaderboard server address (backend). Fill in your server URL.
   const SCORE_API_URL = "https://flappy-bird-bot-47o5.onrender.com"; // e.g. https://your-bot.onrender.com
 
-  let session = Promise.resolve(null);
+  // The server gives each game a seed, then replays the taps to work out the score itself
+  let next = null, run = null, rnd = Math.random, gameH = 640;
+  let chain = Promise.resolve();
+
+  function mulberry32(a) {
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), a | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
 
   function post(path, body) {
     return fetch(SCORE_API_URL + path, {
@@ -297,19 +308,28 @@
     }).then(r => r.json());
   }
 
-  // Called when a game starts: the server records the start time
-  function startSession() {
+  // Ask for the next game's session ahead of time
+  function prefetch() {
     if (!USER_ID) return;
-    session = post('/start_session', {
+    chain = chain.then(() => next || post('/start_session', {
       user_id: USER_ID, username: USERNAME, chat_id: CHAT_ID || '',
       ts: params.get('ts'), sig: params.get('sig'),
-    }).then(d => d.session || null).catch(() => null);
+    })).then(d => { next = d.session ? d : null; }).catch(() => {});
   }
 
-  function submitScore(finalScore) {
-    session.then(id => {
-      if (id) post('/submit_score', { session: id, score: finalScore }).catch(() => {});
-    });
+  function startRun() {
+    gameH = H;
+    bird.y = gameH / 2;
+    run = next ? { session: next.session, h: gameH, taps: [] } : null;
+    rnd = next ? mulberry32(next.seed) : Math.random;
+    next = null;
+  }
+
+  function submitRun() {
+    const done = run;
+    run = null;
+    if (done) chain = chain.then(() => post('/submit_score', done)).catch(() => {});
+    prefetch();
   }
 
   // ===== Leaderboard overlay =====
@@ -389,7 +409,7 @@
 
   function addPipe() {
     const margin = 60;
-    const topH = margin + Math.random() * (H - PIPE_GAP - margin * 2);
+    const topH = margin + rnd() * (gameH - PIPE_GAP - margin * 2);
     pipes.push({ x: W, top: topH, passed: false });
   }
 
@@ -397,14 +417,16 @@
     ensureAudio();
     if (state === 'ready') {
       state = 'playing';
-      startSession();
+      startRun();
     }
     if (state === 'playing') {
       bird.vy = FLAP_POWER;
+      if (run) run.taps.push(frame);
       playFlap();
     }
     if (state === 'dead') {
       resetGame();
+      if (!next) prefetch();
     }
   }
 
@@ -446,7 +468,7 @@
         }
       }
 
-      if (bird.y + bird.r > H || bird.y - bird.r < 0) {
+      if (bird.y + bird.r > gameH || bird.y - bird.r < 0) {
         die();
       }
     }
@@ -456,7 +478,7 @@
     if (state !== 'playing') return;
     state = 'dead';
     playHit();
-    submitScore(score); // sent every time; server keeps the best one
+    submitRun(); // sent every time; server keeps the best one
     if (score > best) {
       best = score;
       saveBest(best);
@@ -707,6 +729,7 @@
     if (state === 'ready') {
       label('Flappy Bird', mid - 80 + Math.sin(tick / 20) * 4, 40, '#ffca28');
       label('Tap the screen to flap', mid + 60, 18);
+      if (USER_ID && !next) label('Connecting to leaderboard...', mid + 124, 13);
       label(`Best score: ${best}`, mid + 92, 16);
     } else {
       label('Game Over', mid - 100, 38, '#ff6659');
@@ -771,6 +794,7 @@
     requestAnimationFrame(loop);
   }
   loop();
+  prefetch();
 })();
 </script>
 </body>
